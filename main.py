@@ -15,6 +15,7 @@ from twilio.twiml.messaging_response import MessagingResponse
 import claude_client
 import conversation
 import instrumentation
+import intake
 import supabase_client as db
 
 logging.basicConfig(level=logging.INFO)
@@ -110,29 +111,21 @@ class SendResponse(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "agent": "maya"}
+    return {"status": "ok", "agent": "maya", "inbound_enabled": intake.inbound_enabled()}
 
 
 @app.post("/send", response_model=SendResponse)
 async def send_operator(req: SendRequest, _auth=Depends(require_internal)):
-    require_outbound(req.phone)
+    phone = req.phone.removeprefix("whatsapp:").strip()
+    if not req.message.strip() or len(req.message) > 12000:
+        raise HTTPException(400, "Mensagem inválida")
+    if req.interview or req.content_sid:
+        require_outbound(req.phone)
+    else:
+        intake.require_operator_reply(phone)
     """Operador injeta mensagem — salva no histórico e envia via Twilio WhatsApp."""
     phone = req.phone.replace("whatsapp:", "").strip()
     wa_to = f"whatsapp:{phone}"
-
-    # 1. Registra no histórico como "operator"
-    if not req.interview:
-        conversation.append_message(phone, "operator", req.message)
-
-    # 2. Marca conversa como assumida + seta operador
-    try:
-        if not req.interview:
-            db.get_client().table("agent_conversations").update({
-            "status": "assumida",
-            "operator_name": req.operator_name,
-        }).eq("agent", AGENT_NAME).eq("phone", phone).execute()
-    except Exception as e:
-        log.error("Supabase update failed: %s", e)
 
     # 3. Envia via Twilio — modo template (proativo) ou freeform (janela ativa)
     try:
@@ -155,6 +148,12 @@ async def send_operator(req: SendRequest, _auth=Depends(require_internal)):
         log.error("Twilio send failed (%s)", type(e).__name__)
         return SendResponse(ok=False, error="Provider send failed")
 
+    if not req.interview:
+        try:
+            intake.append(phone, "operator", req.message, sid=msg.sid)
+        except Exception:
+            # The provider already accepted it: do not invite a duplicate retry.
+            log.error("Operator message sent; history reconciliation required")
     return SendResponse(ok=True, message_sid=msg.sid)
 
 
@@ -199,6 +198,32 @@ async def chat(req: ChatRequest, _auth=Depends(require_internal)):
 async def webhook(request: Request):
     form = await request.form()
     validate_webhook(request, form)
+    if intake.inbound_enabled():
+        phone, sid, text, attachments = intake.validate_event(form)
+        empty = Response(content="<Response/>", media_type="application/xml")
+        if not text:
+            return empty
+        try:
+            recorded = await asyncio.to_thread(intake.append, phone, "user", text, sid, attachments)
+            if not recorded.get("accepted") or recorded.get("status") != "ativa":
+                return empty
+            row = await asyncio.to_thread(intake.get_conversation, phone)
+            if row.get("status") != "ativa":
+                return empty
+            history = [m for m in row.get("messages", []) if not (m.get("role") == "user" and m.get("message_sid") == sid)]
+            reply, pause = await asyncio.to_thread(intake.respond, history, text, attachments)
+            saved = await asyncio.to_thread(intake.append, phone, "assistant", reply, sid, None, pause)
+            if not saved.get("accepted"):
+                return empty
+            # Recheck operator takeover after model/DB latency.
+            if not pause and not await asyncio.to_thread(intake.is_active, phone):
+                return empty
+            result = MessagingResponse()
+            result.message(reply)
+            return Response(content=str(result), media_type="application/xml")
+        except Exception:
+            log.exception("Maya intake failed")
+            raise HTTPException(503, "Atendimento temporariamente indisponível")
     # No candidate contact or data writes until approved end-to-end validation.
     if os.environ.get("MAYA_OUTBOUND_ENABLED") != "true":
         return Response(content="<Response/>", media_type="application/xml")
