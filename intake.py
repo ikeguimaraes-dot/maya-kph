@@ -118,6 +118,7 @@ def respond(history, text, attachments):
     try:
         jobs = public_jobs()
         system = ('Você é Maya, assistente de recrutamento do Grupo KPH. Responda em português brasileiro, curto e acolhedor. '
+                  'Escreva para WhatsApp: texto simples, sem tabelas Markdown ou links mascarados; use URLs completas. Mostre no máximo três vagas por resposta e faça uma pergunta por vez. Sem elogios automáticos ou excesso de emojis. '
                   'Atende HOS, Meet & Eat, Madonna Cucina, Match Point, Pipokaê, Frêneze e Instituto Levvai. '
                   'Ajude com vagas e com o envio de currículo, nome, função e unidade de interesse. '
                   'Você só conhece as mensagens deste remetente e as vagas públicas abaixo; nunca pode consultar outros candidatos. '
