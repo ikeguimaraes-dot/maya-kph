@@ -7,6 +7,7 @@ from datetime import datetime, timezone, timedelta
 import anthropic
 from fastapi import HTTPException
 import supabase_client as db
+import employee_routing
 
 PHONE = re.compile(r'\+[1-9][0-9]{7,14}')
 SID = re.compile(r'(?:SM|MM)[a-fA-F0-9]{32}')
@@ -102,8 +103,13 @@ def public_jobs():
     return [{'cargo': r['cargo'], 'unidade': names.get(r.get('unit_id'), ''), 'contratacao': r.get('forma_contratacao'), 'horario': r.get('horario_escala'), 'link': JOBS_URL + '/' + r['id']} for r in rows]
 
 
-def respond(history, text, attachments):
+def respond(history, text, attachments, phone=None):
     reply, pause = control_reply(text)
+    if pause == 'encerrada':
+        return reply, pause
+    routed = employee_routing.route(history, text, phone, bool(attachments))
+    if routed:
+        return routed, None
     if reply:
         return reply, pause
     if attachments:

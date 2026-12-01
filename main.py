@@ -211,7 +211,7 @@ async def webhook(request: Request):
             if row.get("status") != "ativa":
                 return empty
             history = [m for m in row.get("messages", []) if not (m.get("role") == "user" and m.get("message_sid") == sid)]
-            reply, pause = await asyncio.to_thread(intake.respond, history, text, attachments)
+            reply, pause = await asyncio.to_thread(intake.respond, history, text, attachments, phone)
             saved = await asyncio.to_thread(intake.append, phone, "assistant", reply, sid, None, pause)
             if not saved.get("accepted"):
                 return empty
