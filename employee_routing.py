@@ -18,7 +18,7 @@ def settings():
     if _cached is not None and time.monotonic() < _expires:
         return _cached
     try:
-        rows = db.get_client().table('agent_channel_settings').select('whatsapp_number,employee_support_enabled,employee_support_contact_name,employee_support_whatsapp_number').eq('agent', 'maya').limit(1).execute().data
+        rows = db.get_client().table('agent_channel_settings').select('whatsapp_number,employee_support_enabled,employee_support_contact_name,employee_support_whatsapp_number,brands,service_policy').eq('agent', 'maya').limit(1).execute().data
         if rows:
             _cached, _expires = rows[0], time.monotonic() + 60
             return _cached
