@@ -16,6 +16,7 @@ import claude_client
 import conversation
 import instrumentation
 import intake
+import cv_archive
 import supabase_client as db
 
 logging.basicConfig(level=logging.INFO)
@@ -55,15 +56,21 @@ async def lifespan(app: FastAPI):
                 except Exception:
                     log.warning("Interview worker unavailable; durable queue retained")
             await asyncio.sleep(30)
+    async def cv_archive_loop():
+        while True:
+            try:
+                await asyncio.to_thread(cv_archive.run_batch)
+            except Exception as exc:
+                log.warning("CV archive worker unavailable: %s", type(exc).__name__)
+            await asyncio.sleep(30)
+    archive_worker=asyncio.create_task(cv_archive_loop())
     worker=asyncio.create_task(interview_queue_loop())
     try:
         yield
     finally:
+        archive_worker.cancel()
         worker.cancel()
-        try:
-            await worker
-        except asyncio.CancelledError:
-            pass
+        await asyncio.gather(archive_worker, worker, return_exceptions=True)
     log.info("Maya encerrando.")
 
 
